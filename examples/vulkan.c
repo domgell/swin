@@ -1,5 +1,9 @@
-// Linux: cc vulkan.c -lvulkan -lX11 -lXi
-// Windows: clang vulkan.c -lvulkan-1 -luser32 -lgdi32
+// Linux:
+// cc vulkan.c -lvulkan -lX11 -lXi
+
+// Windows (requires vulkan-1.lib and vulkan headers):
+// clang vulkan.c -lvulkan-1 -luser32 -lgdi32
+
 // MacOS: TODO
 
 #define SWIN_IMPL
