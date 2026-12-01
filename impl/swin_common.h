@@ -1,5 +1,5 @@
-#pragma once
-#include "../swin.h"
+#ifndef SWIN_COMMON_H
+#define SWIN_COMMON_H
 
 #include <string.h>
 
@@ -205,3 +205,5 @@ SwinPoint swinGetMouseDelta(Swin swin) {
     SwinPoint delta = {input.mouseDeltaX, input.mouseDeltaY};
     return delta;
 }
+
+#endif // SWIN_COMMON_H

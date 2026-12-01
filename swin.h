@@ -207,8 +207,9 @@ SWIN_FN SwinPoint swinGetWindowPosition(Swin swin);
 SWIN_FN void swinSetWindowPosition(Swin swin, SwinPoint position);
 SWIN_FN void swinSetWindowTitle(Swin swin, const char* title);
 
-SWIN_FN SwinPoint swinWindowToScreen(Swin swin, SwinPoint point);
-SWIN_FN SwinPoint swinScreenToWindow(Swin swin, SwinPoint point);
+// TODO: not implemented
+// SWIN_FN SwinPoint swinWindowToScreen(Swin swin, SwinPoint point);
+// SWIN_FN SwinPoint swinScreenToWindow(Swin swin, SwinPoint point);
 
 // TODO: not implemented
 // typedef enum {
@@ -317,10 +318,8 @@ SWIN_FN SwinX11State swinGetX11State(Swin swin);
 #elif defined(SWIN_PLATFORM_X11)
 #include "impl/swin_x11.h"
 #elif defined(SWIN_PLATFORM_MACOS)
-#import "impl/swin_macos.m"
-#endif
-
 // TODO: macOS not implemented
+#endif
 
 #endif // SWIN_IMPL
 #endif // SWIN_H

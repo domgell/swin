@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SWIN_X11_H
+#define SWIN_X11_H
 
 #include <time.h>
 
@@ -368,3 +369,5 @@ void swinSetWindowPosition(Swin swin, SwinPoint position) {
 
     // XFlush(swin->impl->display);
 }
+
+#endif // SWIN_X11_H
