@@ -1,5 +1,9 @@
-// Linux: cc input.c -lX11 -lXi
-// Windows: clang input.c -luser32 -lgdi32
+// Linux:
+// cc input.c -lX11 -lXi
+
+// Windows:
+// clang input.c -luser32 -lgdi32
+
 // MacOS: TODO
 
 #define SWIN_IMPL

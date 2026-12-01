@@ -1,5 +1,9 @@
-// Linux: cc minimal.c -lX11 -lXi
-// Windows: clang minimal.c -luser32 -lgdi32
+// Linux:
+// cc minimal.c -lX11 -lXi
+
+// Windows:
+// clang minimal.c -luser32 -lgdi32
+
 // MacOS: TODO
 
 #define SWIN_IMPL
