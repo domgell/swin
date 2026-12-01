@@ -23,7 +23,7 @@ SwinPlatformState swinGetPlatformState(Swin swin) {
     return state;
 }
 
-void swinX11InitImage(Swin swin) {
+void swinImplX11InitImage(Swin swin) {
     // Destroy previous
     if (swin->impl->gcImage)
         XDestroyImage(swin->impl->gcImage);
@@ -43,7 +43,7 @@ void swinX11InitImage(Swin swin) {
     swin->impl->gcImage->data = imgData;
 }
 
-u8 swinX11ConvertKey(KeySym key) {
+u8 swinImplX11ConvertKey(KeySym key) {
     switch (key) {
     case XK_Escape: return Swin_Esc;
     case XK_Control_L: return Swin_CtrlLeft;
@@ -78,17 +78,7 @@ void swinX11SetMouseButton(Swin swin, u32 btn, bool value) {
     else if (btn == Button5) swin->input.mouse[SwinMouseButton_Side2] = value;
 }
 
-void swinX11Resize(Swin swin, u32 width, u32 height) {
-    if (swin->width == width && swin->height == height) return;
-    swin->width = width;
-    swin->height = height;
-    swin->resized = true;
-
-    // Resize gc image
-    if (swin->impl->gc) swinX11InitImage(swin);
-}
-
-void swinX11InitXI2(i32* xiOpcode, Display* display) {
+void swinImplX11InitXI2(i32* xiOpcode, Display* display) {
     i32 event, error, major = 2, minor = 0;
 
     SWIN_ASSERT(XQueryExtension(display, "XInputExtension", xiOpcode, &event, &error)
@@ -131,7 +121,6 @@ void swinImplInit(Swin swin, const char* title) {
         WhitePixel(impl->display, impl->screen)
     );
 
-    // Title
     XStoreName(impl->display, impl->window, title);
 
     XSelectInput(impl->display, impl->window,
@@ -146,7 +135,7 @@ void swinImplInit(Swin swin, const char* title) {
     XMapWindow(impl->display, impl->window);
     XFlush(impl->display);
 
-    swinX11InitXI2(&impl->xiOpcode, impl->display);
+    swinImplX11InitXI2(&impl->xiOpcode, impl->display);
 }
 
 void swinImplDestroy(Swin swin) {
@@ -173,15 +162,26 @@ bool swinImplPoll(Swin swin) {
         XEvent event;
         XNextEvent(swin->impl->display, &event);
 
+        // Window resize
         if (event.type == ConfigureNotify) {
-            swinX11Resize(swin, event.xconfigure.width, event.xconfigure.height);
+            u32 new_width = (u32)event.xconfigure.width;
+            u32 new_height = (u32)event.xconfigure.height;
+
+            if (swin->width != new_width || swin->height != new_height) {
+                swin->width = new_width;
+                swin->height = new_height;
+                swin->resized = true;
+
+                // Resize gc image
+                if (swin->impl->gc) swinImplX11InitImage(swin);
+            }
         }
         else if (event.type == KeyPress) {
-            u8 key = swinX11ConvertKey(XLookupKeysym(&event.xkey, 0));
+            u8 key = swinImplX11ConvertKey(XLookupKeysym(&event.xkey, 0));
             if (key) swin->input.keys[key] = true;
         }
         else if (event.type == KeyRelease) {
-            u8 key = swinX11ConvertKey(XLookupKeysym(&event.xkey, 0));
+            u8 key = swinImplX11ConvertKey(XLookupKeysym(&event.xkey, 0));
             if (key) swin->input.keys[key] = false;
         }
         else if (event.type == ButtonPress) {
@@ -228,7 +228,7 @@ void swinDraw(Swin swin, const u32* pixels) {
     if (!swin->impl->gc) {
         swin->impl->gc = XCreateGC(swin->impl->display, swin->impl->window, 0, NULL);
         SWIN_ASSERT(swin->impl->gc && "Failed to create X11 graphics context");
-        swinX11InitImage(swin);
+        swinImplX11InitImage(swin);
     }
 
     usize copySize = swin->width * swin->height * sizeof(u32);
@@ -292,62 +292,69 @@ void swinSetWindowTitle(Swin swin, const char* title) {
 void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
     if (swin->windowFlags == flags) return;
 
-    // TODO: only update for flags that changed
-
     Atom wmState = XInternAtom(swin->impl->display, "_NET_WM_STATE", false);
 
     // Fullscreen
-    Atom fullscreenAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_FULLSCREEN", false);
-    XEvent fsEv = {};
-    fsEv.type = ClientMessage;
-    fsEv.xclient.window = swin->impl->window;
-    fsEv.xclient.message_type = wmState;
-    fsEv.xclient.format = 32;
-    fsEv.xclient.data.l[0] = flags & SwinWindow_Fullscreen;
-    fsEv.xclient.data.l[1] = fullscreenAtom;
-    XSendEvent(swin->impl->display, DefaultRootWindow(swin->impl->display), false,
-        SubstructureRedirectMask | SubstructureNotifyMask, &fsEv);
+    if ((swin->windowFlags ^ flags) & SwinWindow_Fullscreen) {
+        Atom fullscreenAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_FULLSCREEN", false);
+        XEvent fsEv = {};
+        fsEv.type = ClientMessage;
+        fsEv.xclient.window = swin->impl->window;
+        fsEv.xclient.message_type = wmState;
+        fsEv.xclient.format = 32;
+        fsEv.xclient.data.l[0] = flags & SwinWindow_Fullscreen;
+        fsEv.xclient.data.l[1] = fullscreenAtom;
+        XSendEvent(swin->impl->display, DefaultRootWindow(swin->impl->display), false,
+            SubstructureRedirectMask | SubstructureNotifyMask, &fsEv);
+    }
 
     // Resizable
-    XSizeHints sizeHints = {};
-    if (flags & SwinWindow_Resizable) {
-        sizeHints.flags = PMinSize;
+    if ((swin->windowFlags ^ flags) & SwinWindow_Resizable) {
+        XSizeHints sizeHints = {};
+        if (flags & SwinWindow_Resizable) {
+            sizeHints.flags = PMinSize;
+        }
+        else {
+            sizeHints.min_width = swin->width;
+            sizeHints.min_height = swin->height;
+            sizeHints.max_width = swin->width;
+            sizeHints.max_height = swin->height;
+            sizeHints.flags = PMinSize | PMaxSize;
+        }
+        XSetWMNormalHints(swin->impl->display, swin->impl->window, &sizeHints);
     }
-    else {
-        sizeHints.min_width = swin->width;
-        sizeHints.min_height = swin->height;
-        sizeHints.max_width = swin->width;
-        sizeHints.max_height = swin->height;
-        sizeHints.flags = PMinSize | PMaxSize;
-    }
-    XSetWMNormalHints(swin->impl->display, swin->impl->window, &sizeHints);
 
     // Topmost
-    Atom topmostAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_ABOVE", false);
-    XEvent topEv = {};
-    topEv.type = ClientMessage;
-    topEv.xclient.window = swin->impl->window;
-    topEv.xclient.message_type = wmState;
-    topEv.xclient.format = 32;
-    topEv.xclient.data.l[0] = (flags & SwinWindow_Topmost) ? 1 : 0;
-    topEv.xclient.data.l[1] = (long)topmostAtom;
-    topEv.xclient.data.l[2] = 0;
-    topEv.xclient.data.l[3] = 1;
-    XSendEvent(swin->impl->display, DefaultRootWindow(swin->impl->display), false,
-        SubstructureNotifyMask | SubstructureRedirectMask, &topEv);
+    if ((swin->windowFlags ^ flags) & SwinWindow_Topmost) {
+        Atom topmostAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_ABOVE", false);
+        XEvent topEv = {};
+        topEv.type = ClientMessage;
+        topEv.xclient.window = swin->impl->window;
+        topEv.xclient.message_type = wmState;
+        topEv.xclient.format = 32;
+        topEv.xclient.data.l[0] = (flags & SwinWindow_Topmost) ? 1 : 0;
+        topEv.xclient.data.l[1] = (long)topmostAtom;
+        topEv.xclient.data.l[2] = 0;
+        topEv.xclient.data.l[3] = 1;
+        XSendEvent(swin->impl->display, DefaultRootWindow(swin->impl->display), false,
+            SubstructureNotifyMask | SubstructureRedirectMask, &topEv);
+    }
 
     // NoTopbar
-    Atom property = XInternAtom(swin->impl->display, "_MOTIF_WM_HINTS", false);
-    struct {
-        u64 flags;
-        u64 functions;
-        u64 decorations;
-        i64 input_mode;
-        u64 status;
-    } hints = {};
-    hints.flags = (1L << 1);
-    hints.decorations = (flags & SwinWindow_NoTopbar) ? 0 : 1;
-    XChangeProperty(swin->impl->display, swin->impl->window, property, property, 32, PropModeReplace, (u8*)&hints, 5);
+    if ((swin->windowFlags ^ flags) & SwinWindow_NoTopbar) {
+        Atom motifHintsAtom = XInternAtom(swin->impl->display, "_MOTIF_WM_HINTS", false);
+        struct {
+            u64 flags;
+            u64 functions;
+            u64 decorations;
+            i64 input_mode;
+            u64 status;
+        } motifHints = {};
+        motifHints.flags = (1L << 1);
+        motifHints.decorations = (flags & SwinWindow_NoTopbar) ? 0 : 1;
+        XChangeProperty(swin->impl->display, swin->impl->window, motifHintsAtom, motifHintsAtom, 32,
+            PropModeReplace, (u8*)&motifHints, 5);
+    }
 
     swin->windowFlags = flags;
 }
@@ -358,5 +365,6 @@ void swinSetWindowSize(Swin swin, SwinSize size) {
 
 void swinSetWindowPosition(Swin swin, SwinPoint position) {
     XMoveWindow(swin->impl->display, swin->impl->window, position.x, position.y);
-    XFlush(swin->impl->display);
+
+    // XFlush(swin->impl->display);
 }
