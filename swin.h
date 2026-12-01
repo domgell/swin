@@ -25,11 +25,13 @@
 #ifndef SWIN_NO_TYPEDEF
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 typedef uint64_t u64;
 typedef uint32_t u32;
 typedef uint8_t u8;
 typedef int64_t i64;
 typedef int32_t i32;
+typedef size_t usize;
 typedef float f32;
 typedef double f64;
 #endif
@@ -50,6 +52,8 @@ typedef double f64;
 #endif
 #endif
 #endif
+
+// -------------------------------------------------------------------------------------
 
 // TODO: window size should always be drawable surface excluding topbar
 // TODO: allow disabling swinDraw to avoid linking with gdi32 on win32
@@ -216,8 +220,9 @@ SWIN_FN SwinPoint swinScreenToWindow(Swin swin, SwinPoint point);
 
 /* ---------------------------------- :Time --------------------------------- */
 
-// Returns the time since the window was created in miliseconds
+// Returns the time since the window was created in seconds
 SWIN_FN f32 swinTime(Swin swin);
+// Time since last call to `swinPoll()` in seconds
 SWIN_FN f32 swinDeltaTime(Swin swin);
 
 // TODO: not implemented

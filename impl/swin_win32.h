@@ -243,14 +243,6 @@ void swinQuit(Swin swin) {
 
 /* ---------------------------- :Impl.Win32.Input --------------------------- */
 
-SwinInput swinInput(Swin swin) {
-    return swin->input;
-}
-
-SwinInput swinPrevInput(Swin swin) {
-    return swin->prevInput;
-}
-
 void swinWin32ClipCursor(Swin swin) {
     RECT rect;
     GetClientRect(swin->wnd, &rect);
@@ -424,18 +416,4 @@ void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
 
     swin->windowFlags = flags;
     swin->initialized = true;
-}
-
-SwinWindowFlagBits swinGetWindowFlags(Swin swin) {
-    return swin->windowFlags;
-}
-
-/* ---------------------------- :Impl.Win32.Time ---------------------------- */
-
-f32 swinTime(Swin swin) {
-    return swin->totalTime;
-}
-
-f32 swinDeltaTime(Swin swin) {
-    return swin->deltaTime;
 }

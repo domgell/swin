@@ -1,14 +1,152 @@
 #pragma once
 #include "../swin.h"
 
-// TODO:
-// union SwinPlatformState { SwinPlatformType type; ... }
-// SwinPlatformState swinGetPlatformState(Swin swin)
+#include <string.h>
+
+typedef struct SwinImpl_t* SwinImpl;
+
+struct Swin_t {
+    // Window
+    u32 width;
+    u32 height;
+    bool resized;
+    bool quit;
+    SwinWindowFlagBits windowFlags;
+    // Input
+    SwinInput input;
+    SwinInput prevInput;
+    SwinPoint lockedCursorPosition;
+    SwinMouseFlagBits mouseFlags;
+    // Time
+    f64 timeCurrent;
+    f64 timeStart;
+    f32 deltaTime;
+    f32 totalTime;
+    // Platform internal state
+    SwinImpl impl;
+};
+
+// Implemented by platform
+void swinImplInit(Swin swin, const char* title);
+void swinImplDestroy(Swin swin);
+bool swinImplPoll(Swin swin);
+void swinImplSetMouseHidden(Swin swin, bool hidden);
+void swinImplSetMouseCapture(Swin swin, bool capture);
+
+Swin swinInit(SwinInitInfo info) {
+    Swin swin = (Swin)SWIN_MALLOC(sizeof(struct Swin_t));
+    *swin = (struct Swin_t){};
+
+    // Default window size
+    if (info.width == 0) info.width = 400;
+    if (info.height == 0) info.height = 300;
+
+    // Default title
+    if (!info.title) info.title = "swin";
+
+    swin->width = info.width;
+    swin->height = info.height;
+
+    swin->windowFlags = info.windowFlags;
+    swin->mouseFlags = info.mouseFlags;
+
+    swinImplInit(swin, info.title);
+
+    return swin;
+}
+
+void swinQuit(Swin swin) {
+    if (!swin) return;
+    swin->quit = true;
+}
+
+bool swinPoll(Swin swin) {
+    if (swin->quit) {
+        swinImplDestroy(swin);
+        SWIN_FREE(swin);
+        return false;
+    }
+
+    // Reset input deltas
+    swin->input.mouseDeltaX = 0;
+    swin->input.mouseDeltaY = 0;
+    swin->input.scrollDelta = 0;
+
+    // Set prev input
+    memcpy(&swin->prevInput, &swin->input, sizeof(SwinInput));
+
+    return swinImplPoll(swin);
+}
+
+// -------------------------------------- :Window --------------------------------------
+
+bool swinIsWindowResized(Swin swin) {
+    if (!swin->resized) return false;
+
+    swin->resized = false;
+    return true;
+}
+
+SwinSize swinGetWindowSize(Swin swin) {
+    SwinSize size = {};
+    size.x = swin->width;
+    size.y = swin->height;
+    return size;
+}
+
+// --------------------------------------- :Time ---------------------------------------
+
+f32 swinTime(Swin swin) {
+    return swin->totalTime;
+}
+
+f32 swinDeltaTime(Swin swin) {
+    return swin->deltaTime;
+}
 
 // -------------------------------------- :Input ---------------------------------------
 
-bool swinIsKeyDown(Swin swin, SwinKeyCode key) {
+void swinSetMouseFlags(Swin swin, SwinMouseFlagBits flags) {
+    if (swin->mouseFlags == flags) return;
+
+    if ((swin->mouseFlags ^ flags) & SwinMouse_Hidden) {
+        swinImplSetMouseHidden(swin, flags & SwinMouse_Hidden);
+    }
+
+    if ((swin->mouseFlags ^ flags) & SwinMouse_Capture) {
+        swinImplSetMouseCapture(swin, flags & SwinMouse_Capture);
+    }
+
+    // Locked
+    if (swin->mouseFlags ^ flags & SwinMouse_Locked) {
+        if (flags & SwinMouse_Locked) {
+            swin->lockedCursorPosition = swinGetMousePosition(swin);
+            swinSetMousePosition(swin, swin->lockedCursorPosition);
+        }
+    }
+
+    swin->mouseFlags = flags;
+}
+
+SwinInput swinInput(Swin swin) {
+    return swin->input;
+}
+
+SwinInput swinPrevInput(Swin swin) {
+    return swin->prevInput;
+}
+
+SwinMouseFlagBits swinGetMouseFlags(Swin swin) {
+    return swin->mouseFlags;
+}
+
+SwinKeyCode swinImplNormalizeKeyCode(SwinKeyCode key) {
     if (key >= 'A' && key <= 'Z') key += ('a' - 'A');
+    return key;
+}
+
+bool swinIsKeyDown(Swin swin, SwinKeyCode key) {
+    key = swinImplNormalizeKeyCode(key);
 
     // TODO: check is valid key
     SwinInput input = swinInput(swin);
@@ -16,7 +154,7 @@ bool swinIsKeyDown(Swin swin, SwinKeyCode key) {
 }
 
 bool swinIsKeyJustPressed(Swin swin, SwinKeyCode key) {
-    if (key >= 'A' && key <= 'Z') key += ('a' - 'A');
+    key = swinImplNormalizeKeyCode(key);
 
     SwinInput input = swinInput(swin);
     SwinInput prevInput = swinPrevInput(swin);
@@ -67,8 +205,3 @@ SwinPoint swinGetMouseDelta(Swin swin) {
     SwinPoint delta = {input.mouseDeltaX, input.mouseDeltaY};
     return delta;
 }
-
-// SwinKeyCode swinImplNormalizeKeyCode(SwinKeyCode key) {
-//     if (key >= 'A' && key <= 'Z') key += ('a' - 'A');
-//     return key;
-// }
