@@ -9,6 +9,9 @@ examples/vulkan/
 # Work in progress
 impl/swin_macos.*
 
+# Examples executables
+examples/main
+
 build/
 *.out
 *.exe
