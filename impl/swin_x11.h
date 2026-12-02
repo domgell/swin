@@ -1,7 +1,7 @@
 #ifndef SWIN_X11_H
 #define SWIN_X11_H
 
-#include "swin.h"
+#include "../swin.h"
 #include "swin_common.h"
 
 #include <time.h>
@@ -17,91 +17,13 @@ struct SwinImpl_t {
     XImage* gcImage;
     i32 screen;
     i32 xiOpcode;
+    u64 timeStartNano;
 };
 
-SwinPlatformState swinGetPlatformState(Swin swin) {
-    SwinPlatformState state = {};
-    state.platform = SwinPlatform_X11;
-    state.x11.display = swin->impl->display;
-    state.x11.window = swin->impl->window;
-    return state;
-}
-
-void swinImplX11InitImage(Swin swin) {
-    // Destroy previous
-    if (swin->impl->gcImage)
-        XDestroyImage(swin->impl->gcImage);
-
-    Visual* visual = DefaultVisual(swin->impl->display, swin->impl->screen);
-    i32 depth = DefaultDepth(swin->impl->display, swin->impl->screen);
-
-    swin->impl->gcImage = XCreateImage(swin->impl->display, visual, depth, ZPixmap, 0, NULL,
-        swin->width, swin->height, 32, 0);
-    SWIN_ASSERT(swin->impl->gcImage && "Failed to create XImage");
-
-    usize imgByteSize = swin->impl->gcImage->bytes_per_line * swin->impl->gcImage->height;
-    char* imgData = (char*)SWIN_MALLOC(imgByteSize);
-    SWIN_ASSERT(imgData && "Failed to allocate image data");
-    memset(imgData, 0, imgByteSize);
-
-    swin->impl->gcImage->data = imgData;
-}
-
-u8 swinImplX11ConvertKey(KeySym key) {
-    switch (key) {
-    case XK_Escape: return Swin_Esc;
-    case XK_Control_L: return Swin_CtrlLeft;
-    case XK_Control_R: return Swin_CtrlRight;
-
-    case XK_Shift_L: return Swin_ShiftLeft;
-    case XK_Shift_R: return Swin_ShiftRight;
-
-    case XK_Left: return Swin_ArrowLeft;
-    case XK_Right: return Swin_ArrowRight;
-    case XK_Up: return Swin_ArrowUp;
-    case XK_Down: return Swin_ArrowDown;
-
-    case XK_space: return Swin_Space;
-
-    default: break;
-    }
-
-    if (key >= XK_0 && key <= XK_9) return (char)key;
-    if (key >= XK_a && key <= XK_z) return (char)key;
-    // NOTE: letter keycodes should already have been normalized earlier
-    if (key >= XK_A && key <= XK_Z) return (char)(key + ('a' - 'A'));
-
-    return 0;
-}
-
-void swinX11SetMouseButton(Swin swin, u32 btn, bool value) {
-    if (btn == Button1) swin->input.mouse[SwinMouseButton_Left] = value;
-    else if (btn == Button2) swin->input.mouse[SwinMouseButton_Middle] = value;
-    else if (btn == Button3) swin->input.mouse[SwinMouseButton_Right] = value;
-    else if (btn == Button4) swin->input.mouse[SwinMouseButton_Side1] = value;
-    else if (btn == Button5) swin->input.mouse[SwinMouseButton_Side2] = value;
-}
-
-void swinImplX11InitXI2(i32* xiOpcode, Display* display) {
-    i32 event, error, major = 2, minor = 0;
-
-    SWIN_ASSERT(XQueryExtension(display, "XInputExtension", xiOpcode, &event, &error)
-        && "XInput extension not available");
-    SWIN_ASSERT(XIQueryVersion(display, &major, &minor) == Success
-        && "XInput2 not available");
-
-    u8 mask[XIMaskLen(XI_RawMotion)] = {};
-    XISetMask(mask, XI_RawMotion);
-
-    XIEventMask evmask = {};
-    evmask.deviceid = XIAllMasterDevices;
-    evmask.mask_len = sizeof(mask);
-    evmask.mask = mask;
-
-    XISelectEvents(display, DefaultRootWindow(display), &evmask, 1);
-}
-
-// --------------------------------------- :Init ---------------------------------------
+void swinImplX11InitXI2(i32* xiOpcode, Display* display);
+void swinImplX11InitImage(Swin swin);
+void swinImplX11SetMouseButton(Swin swin, u32 btn, bool value);
+u8 swinImplX11ConvertKey(KeySym key);
 
 void swinImplInit(Swin swin, const char* title) {
     SwinImpl impl = (SwinImpl)SWIN_MALLOC(sizeof(struct SwinImpl_t));
@@ -124,9 +46,9 @@ void swinImplInit(Swin swin, const char* title) {
         BlackPixel(impl->display, impl->screen),
         WhitePixel(impl->display, impl->screen)
     );
-
     XStoreName(impl->display, impl->window, title);
 
+    // Input
     XSelectInput(impl->display, impl->window,
         ExposureMask |
         KeyPressMask |
@@ -136,10 +58,16 @@ void swinImplInit(Swin swin, const char* title) {
         PointerMotionMask |
         StructureNotifyMask
     );
+
     XMapWindow(impl->display, impl->window);
     XFlush(impl->display);
 
     swinImplX11InitXI2(&impl->xiOpcode, impl->display);
+
+    // Start time
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    impl->timeStartNano = (u64)ts.tv_sec * 1000000000 + (u64)ts.tv_nsec;
 }
 
 void swinImplDestroy(Swin swin) {
@@ -154,14 +82,6 @@ void swinImplDestroy(Swin swin) {
 }
 
 bool swinImplPoll(Swin swin) {
-    // Update time
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    f64 currentTime = (f64)ts.tv_sec + (f64)ts.tv_nsec / 1000000000.0;
-    swin->deltaTime = (f32)(currentTime - swin->timeCurrent);
-    swin->totalTime = (f32)(currentTime - swin->timeStart);
-    swin->timeCurrent = currentTime;
-
     while (XPending(swin->impl->display)) {
         XEvent event;
         XNextEvent(swin->impl->display, &event);
@@ -176,7 +96,7 @@ bool swinImplPoll(Swin swin) {
                 swin->height = new_height;
                 swin->resized = true;
 
-                // Resize gc image
+                // Resize grahics context image
                 if (swin->impl->gc) swinImplX11InitImage(swin);
             }
         }
@@ -189,20 +109,14 @@ bool swinImplPoll(Swin swin) {
             if (key) swin->input.keys[key] = false;
         }
         else if (event.type == ButtonPress) {
-            swinX11SetMouseButton(swin, event.xbutton.button, true);
+            swinImplX11SetMouseButton(swin, event.xbutton.button, true);
         }
         else if (event.type == ButtonRelease) {
-            swinX11SetMouseButton(swin, event.xbutton.button, false);
+            swinImplX11SetMouseButton(swin, event.xbutton.button, false);
         }
         else if (event.type == MotionNotify) {
             swin->input.mouseX = event.xmotion.x;
             swin->input.mouseY = event.xmotion.y;
-
-            // Only update cursor lock when mouse moved to avoid infinite move events
-            if (swin->mouseFlags & SwinMouse_Locked &&
-                (swin->input.mouseDeltaX != 0 || swin->input.mouseDeltaY != 0)) {
-                swinSetMousePosition(swin, swin->lockedCursorPosition);
-            }
         }
         // XInput2
         else if (event.xcookie.extension == swin->impl->xiOpcode) {
@@ -232,49 +146,81 @@ void swinDraw(Swin swin, const u32* pixels) {
     if (!swin->impl->gc) {
         swin->impl->gc = XCreateGC(swin->impl->display, swin->impl->window, 0, NULL);
         SWIN_ASSERT(swin->impl->gc && "Failed to create X11 graphics context");
+
         swinImplX11InitImage(swin);
     }
 
-    usize copySize = swin->width * swin->height * sizeof(u32);
-    memcpy(swin->impl->gcImage->data, pixels, copySize);
+    swin->impl->gcImage->data = (char*)pixels;
 
     XPutImage(swin->impl->display, swin->impl->window, swin->impl->gc, swin->impl->gcImage,
         0, 0, 0, 0, swin->width, swin->height);
 
-    // XFlush(swin->display);
+    // Unassign image data pointer,
+    // otherwise XDestroyImage tries to call free() on it upon resize
+    swin->impl->gcImage->data = NULL;
+}
+
+void swinImplX11InitImage(Swin swin) {
+    // Destroy previous
+    if (swin->impl->gcImage)
+        XDestroyImage(swin->impl->gcImage);
+
+    Visual* visual = DefaultVisual(swin->impl->display, swin->impl->screen);
+    i32 depth = DefaultDepth(swin->impl->display, swin->impl->screen);
+
+    swin->impl->gcImage = XCreateImage(swin->impl->display, visual, depth, ZPixmap, 0, NULL,
+        swin->width, swin->height, 32, 0);
+    SWIN_ASSERT(swin->impl->gcImage && "Failed to create XImage");
 }
 
 // -------------------------------------- :Input ---------------------------------------
 
-void swinImplSetMouseHidden(Swin swin, bool hidden) {
-    // Set cursor icon to empty 1x1 image
-    if (hidden) {
-        Pixmap cursorBitmap = XCreateBitmapFromData(swin->impl->display, swin->impl->window, "\0", 1, 1);
+void swinSetMouseFlags(Swin swin, SwinMouseFlagBits flags) {
+    SwinMouseFlagBits changed = swin->mouseFlags ^ flags;
+    if (!changed) return;
 
-        XColor color = {};
-        Cursor invisibleCursor = XCreatePixmapCursor(swin->impl->display,
-            cursorBitmap, cursorBitmap, &color, &color, 0, 0);
+    // Hidden
+    if (changed & SwinMouse_Hidden) {
+        // Set cursor icon to empty 1x1 image
+        if (flags & SwinMouse_Hidden) {
+            Pixmap cursorBitmap = XCreateBitmapFromData(swin->impl->display, swin->impl->window, "\0", 1, 1);
 
-        XDefineCursor(swin->impl->display, swin->impl->window, invisibleCursor);
+            XColor color = {};
+            Cursor invisibleCursor = XCreatePixmapCursor(swin->impl->display,
+                cursorBitmap, cursorBitmap, &color, &color, 0, 0);
 
-        XFreeCursor(swin->impl->display, invisibleCursor);
-        XFreePixmap(swin->impl->display, cursorBitmap);
-    }
-    // Reset cursor image
-    else {
-        XUndefineCursor(swin->impl->display, swin->impl->window);
-    }
-}
+            XDefineCursor(swin->impl->display, swin->impl->window, invisibleCursor);
 
-void swinImplSetMouseCapture(Swin swin, bool capture) {
-    if (capture) {
-        XGrabPointer(swin->impl->display, swin->impl->window,
-            True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-            GrabModeAsync, GrabModeAsync, swin->impl->window, None, CurrentTime);
+            XFreeCursor(swin->impl->display, invisibleCursor);
+            XFreePixmap(swin->impl->display, cursorBitmap);
+        }
+        // Reset cursor image
+        else {
+            XUndefineCursor(swin->impl->display, swin->impl->window);
+        }
     }
-    else {
-        XUngrabPointer(swin->impl->display, CurrentTime);
+
+    // Capture
+    if (changed & SwinMouse_Capture) {
+        if (flags & SwinMouse_Capture) {
+            XGrabPointer(swin->impl->display, swin->impl->window,
+                True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                GrabModeAsync, GrabModeAsync, swin->impl->window, None, CurrentTime);
+        }
+        else {
+            XUngrabPointer(swin->impl->display, CurrentTime);
+        }
     }
+
+    // Locked
+    if (changed & SwinMouse_Locked) {
+        if (flags & SwinMouse_Locked) {
+            swin->lockedCursorPosition = swinGetMousePosition(swin);
+            swinSetMousePosition(swin, swin->lockedCursorPosition);
+        }
+    }
+
+    swin->mouseFlags = flags;
 }
 
 void swinSetMousePosition(Swin swin, SwinPoint position) {
@@ -285,7 +231,76 @@ void swinSetMousePosition(Swin swin, SwinPoint position) {
     // XFlush(swin->display);
 }
 
+void swinImplX11InitXI2(i32* xiOpcode, Display* display) {
+    i32 event, error, major = 2, minor = 0;
+
+    SWIN_ASSERT(XQueryExtension(display, "XInputExtension", xiOpcode, &event, &error)
+        && "XInput extension not available");
+    SWIN_ASSERT(XIQueryVersion(display, &major, &minor) == Success
+        && "XInput2 not available");
+
+    u8 mask[XIMaskLen(XI_RawMotion)] = {};
+    XISetMask(mask, XI_RawMotion);
+
+    XIEventMask evmask = {};
+    evmask.deviceid = XIAllMasterDevices;
+    evmask.mask_len = sizeof(mask);
+    evmask.mask = mask;
+
+    XISelectEvents(display, DefaultRootWindow(display), &evmask, 1);
+}
+
+u8 swinImplX11ConvertKey(KeySym key) {
+    switch (key) {
+    case XK_Escape: return Swin_Esc;
+    case XK_Control_L: return SwinKey_CtrlLeft;
+    case XK_Control_R: return SwinKey_CtrlRight;
+
+    case XK_Shift_L: return SwinKey_ShiftLeft;
+    case XK_Shift_R: return SwinKey_ShiftRight;
+
+    case XK_Left: return Swin_ArrowLeft;
+    case XK_Right: return Swin_ArrowRight;
+    case XK_Up: return Swin_ArrowUp;
+    case XK_Down: return Swin_ArrowDown;
+
+    case XK_space: return Swin_Space;
+
+    default: break;
+    }
+
+    if (key >= XK_0 && key <= XK_9) return (u8)key;
+    if (key >= XK_a && key <= XK_z) return (u8)key;
+    // NOTE: letter keycodes should already have been normalized earlier
+    if (key >= XK_A && key <= XK_Z) return (u8)(key + ('a' - 'A'));
+
+    return 0;
+}
+
+void swinImplX11SetMouseButton(Swin swin, u32 btn, bool value) {
+    if (btn == Button1) swin->input.mouse[SwinMouseButton_Left] = value;
+    else if (btn == Button2) swin->input.mouse[SwinMouseButton_Middle] = value;
+    else if (btn == Button3) swin->input.mouse[SwinMouseButton_Right] = value;
+    else if (btn == Button4) swin->input.mouse[SwinMouseButton_Side1] = value;
+    else if (btn == Button5) swin->input.mouse[SwinMouseButton_Side2] = value;
+}
+
 // -------------------------------------- :Window --------------------------------------
+
+void swinSetWindowSize(Swin swin, SwinSize size) {
+    XResizeWindow(swin->impl->display, swin->impl->window, size.x, size.y);
+}
+
+void swinSetWindowPosition(Swin swin, SwinPoint position) {
+    XMoveWindow(swin->impl->display, swin->impl->window, position.x, position.y);
+}
+
+SwinPoint swinGetWindowPosition(Swin swin) {
+    XWindowAttributes attrs;
+    XGetWindowAttributes(swin->impl->display, swin->impl->window, &attrs);
+    SwinPoint position = {attrs.x, attrs.y};
+    return position;
+}
 
 void swinSetWindowTitle(Swin swin, const char* title) {
     XStoreName(swin->impl->display, swin->impl->window, title);
@@ -294,13 +309,14 @@ void swinSetWindowTitle(Swin swin, const char* title) {
 }
 
 void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
-    if (swin->windowFlags == flags) return;
-
-    Atom wmState = XInternAtom(swin->impl->display, "_NET_WM_STATE", false);
+    SwinWindowFlagBits changed = swin->windowFlags ^ flags;
+    if (!changed) return;
 
     // Fullscreen
-    if ((swin->windowFlags ^ flags) & SwinWindow_Fullscreen) {
+    if (changed & SwinWindow_Fullscreen) {
         Atom fullscreenAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_FULLSCREEN", false);
+        Atom wmState = XInternAtom(swin->impl->display, "_NET_WM_STATE", false);
+
         XEvent fsEv = {};
         fsEv.type = ClientMessage;
         fsEv.xclient.window = swin->impl->window;
@@ -313,7 +329,7 @@ void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
     }
 
     // Resizable
-    if ((swin->windowFlags ^ flags) & SwinWindow_Resizable) {
+    if (changed & SwinWindow_Resizable) {
         XSizeHints sizeHints = {};
         if (flags & SwinWindow_Resizable) {
             sizeHints.flags = PMinSize;
@@ -329,48 +345,59 @@ void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
     }
 
     // Topmost
-    if ((swin->windowFlags ^ flags) & SwinWindow_Topmost) {
+    if (changed & SwinWindow_Topmost) {
         Atom topmostAtom = XInternAtom(swin->impl->display, "_NET_WM_STATE_ABOVE", false);
+        Atom wmState = XInternAtom(swin->impl->display, "_NET_WM_STATE", false);
+
         XEvent topEv = {};
         topEv.type = ClientMessage;
         topEv.xclient.window = swin->impl->window;
         topEv.xclient.message_type = wmState;
         topEv.xclient.format = 32;
-        topEv.xclient.data.l[0] = (flags & SwinWindow_Topmost) ? 1 : 0;
-        topEv.xclient.data.l[1] = (long)topmostAtom;
+        topEv.xclient.data.l[0] = flags & SwinWindow_Topmost;
+        topEv.xclient.data.l[1] = topmostAtom;
         topEv.xclient.data.l[2] = 0;
         topEv.xclient.data.l[3] = 1;
         XSendEvent(swin->impl->display, DefaultRootWindow(swin->impl->display), false,
-            SubstructureNotifyMask | SubstructureRedirectMask, &topEv);
+            SubstructureRedirectMask | SubstructureNotifyMask, &topEv);
     }
 
     // NoTopbar
-    if ((swin->windowFlags ^ flags) & SwinWindow_NoTopbar) {
-        Atom motifHintsAtom = XInternAtom(swin->impl->display, "_MOTIF_WM_HINTS", false);
-        struct {
-            u64 flags;
-            u64 functions;
-            u64 decorations;
-            i64 input_mode;
-            u64 status;
-        } motifHints = {};
-        motifHints.flags = (1L << 1);
-        motifHints.decorations = (flags & SwinWindow_NoTopbar) ? 0 : 1;
-        XChangeProperty(swin->impl->display, swin->impl->window, motifHintsAtom, motifHintsAtom, 32,
-            PropModeReplace, (u8*)&motifHints, 5);
-    }
+    // if (changed & SwinWindow_NoTopbar) {
+    //     Atom motifHintsAtom = XInternAtom(swin->impl->display, "_MOTIF_WM_HINTS", false);
+    //     struct {
+    //         u64 flags;
+    //         u64 functions;
+    //         u64 decorations;
+    //         i64 input_mode;
+    //         u64 status;
+    //     } motifHints = {};
+    //     motifHints.flags = (1L << 1);
+    //     motifHints.decorations = (flags & SwinWindow_NoTopbar) ? 0 : 1;
+    //     XChangeProperty(swin->impl->display, swin->impl->window, motifHintsAtom, motifHintsAtom, 32,
+    //         PropModeReplace, (u8*)&motifHints, 5);
+    // }
 
     swin->windowFlags = flags;
 }
 
-void swinSetWindowSize(Swin swin, SwinSize size) {
-    XResizeWindow(swin->impl->display, swin->impl->window, size.x, size.y);
+// --------------------------------------- :Time ---------------------------------------
+
+u64 swinTimeNano(Swin swin) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    u64 currentTimeNano = (u64)ts.tv_sec * 1000000000 + (u64)ts.tv_nsec;
+    return currentTimeNano - swin->impl->timeStartNano;
 }
 
-void swinSetWindowPosition(Swin swin, SwinPoint position) {
-    XMoveWindow(swin->impl->display, swin->impl->window, position.x, position.y);
+// ------------------------------------- :Platform -------------------------------------
 
-    // XFlush(swin->impl->display);
+SwinPlatformState swinGetPlatformState(Swin swin) {
+    SwinPlatformState state = {};
+    state.platform = SwinPlatform_X11;
+    state.x11.display = swin->impl->display;
+    state.x11.window = swin->impl->window;
+    return state;
 }
 
 #endif // SWIN_X11_H

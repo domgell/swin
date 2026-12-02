@@ -32,6 +32,14 @@ int main() {
         if (swinIsMouseJustPressed(swin, SwinMouseButton_Right)) printf("Right mouse button\n");
         if (swinIsMouseJustPressed(swin, SwinMouseButton_Middle)) printf("Middle mouse button\n");
 
+        // Mouse capture
+        if (swinIsMouseDown(swin, SwinMouseButton_Left)) {
+            swinSetMouseFlags(swin, SwinMouse_Hidden | SwinMouse_Capture | SwinMouse_Locked);
+        } else {
+            swinSetMouseFlags(swin, SwinMouse_Default);
+        }
+
+        // Mouse move
         SwinPoint mouseDelta = swinGetMouseDelta(swin);
         SwinPoint mousePosition = swinGetMousePosition(swin);
         if (mouseDelta.x != 0 || mouseDelta.y != 0) {
