@@ -1,6 +1,9 @@
 #ifndef SWIN_X11_H
 #define SWIN_X11_H
 
+#include "swin.h"
+#include "swin_common.h"
+
 #include <time.h>
 
 #include <X11/Xlib.h>

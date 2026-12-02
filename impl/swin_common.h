@@ -1,7 +1,37 @@
 #ifndef SWIN_COMMON_H
 #define SWIN_COMMON_H
 
-#include <string.h>
+/**
+ * Functions in swin_common.h are implemented once for all platforms.
+ *
+ * Functions implemented by each platform individually:
+ * swinImplInit
+ * swinImplPoll
+ * swinImplDestroy
+ * swinDraw
+ * swinSetMouseFlags
+ * swinSetMousePosition
+ * swinSetWindowSize
+ * swinSetWindowPosition
+ * swinGetWindowPosition
+ * swinSetWindowTitle
+ * swinSetWindowFlags
+ * swinTimeNano
+ * swinGetPlatformState
+**/
+
+#if !defined(SWIN_MALLOC) || !defined(SWIN_FREE)
+#include <stdlib.h>
+#define SWIN_MALLOC malloc
+#define SWIN_FREE free
+#endif
+
+#ifndef SWIN_ASSERT
+#include <assert.h>
+#define SWIN_ASSERT assert
+#endif
+
+#include "../swin.h"
 
 typedef struct SwinImpl_t* SwinImpl;
 
@@ -18,8 +48,6 @@ struct Swin_t {
     SwinPoint lockedCursorPosition;
     SwinMouseFlagBits mouseFlags;
     // Time
-    f64 timeCurrent;
-    f64 timeStart;
     f32 deltaTime;
     f32 totalTime;
     // Platform internal state
@@ -30,8 +58,6 @@ struct Swin_t {
 void swinImplInit(Swin swin, const char* title);
 void swinImplDestroy(Swin swin);
 bool swinImplPoll(Swin swin);
-void swinImplSetMouseHidden(Swin swin, bool hidden);
-void swinImplSetMouseCapture(Swin swin, bool capture);
 
 Swin swinInit(SwinInitInfo info) {
     Swin swin = (Swin)SWIN_MALLOC(sizeof(struct Swin_t));
@@ -40,17 +66,16 @@ Swin swinInit(SwinInitInfo info) {
     // Default window size
     if (info.width == 0) info.width = 400;
     if (info.height == 0) info.height = 300;
-
-    // Default title
-    if (!info.title) info.title = "swin";
-
     swin->width = info.width;
     swin->height = info.height;
 
-    swin->windowFlags = info.windowFlags;
-    swin->mouseFlags = info.mouseFlags;
-
+    // Platform init
     swinImplInit(swin, info.title);
+
+    // Force flags to apply
+    swin->mouseFlags = 0xFFFFFFFF, swin->windowFlags = 0xFFFFFFFF;
+    swinSetMouseFlags(swin, SwinMouse_Default);
+    swinSetWindowFlags(swin, SwinWindow_Default);
 
     return swin;
 }
@@ -67,15 +92,27 @@ bool swinPoll(Swin swin) {
         return false;
     }
 
+    // Update time
+    u64 timeNano = swinTimeNano(swin);
+    swin->deltaTime = (f32)(timeNano - swin->totalTime * 1000000000.0) / 1000000000.0;
+    swin->totalTime = (f32)(timeNano) / 1000000000.0;
+
     // Reset input deltas
     swin->input.mouseDeltaX = 0;
     swin->input.mouseDeltaY = 0;
     swin->input.scrollDelta = 0;
 
     // Set prev input
-    memcpy(&swin->prevInput, &swin->input, sizeof(SwinInput));
+    swin->prevInput = swin->input;
 
-    return swinImplPoll(swin);
+    bool poll = swinImplPoll(swin);
+
+    // Only update cursor lock when mouse moved to avoid infinite move events
+    if (swin->mouseFlags & SwinMouse_Locked && (swin->input.mouseDeltaX != 0 || swin->input.mouseDeltaY != 0)) {
+        swinSetMousePosition(swin, swin->lockedCursorPosition);
+    }
+
+    return poll;
 }
 
 // -------------------------------------- :Window --------------------------------------
@@ -105,28 +142,6 @@ f32 swinDeltaTime(Swin swin) {
 }
 
 // -------------------------------------- :Input ---------------------------------------
-
-void swinSetMouseFlags(Swin swin, SwinMouseFlagBits flags) {
-    if (swin->mouseFlags == flags) return;
-
-    if ((swin->mouseFlags ^ flags) & SwinMouse_Hidden) {
-        swinImplSetMouseHidden(swin, flags & SwinMouse_Hidden);
-    }
-
-    if ((swin->mouseFlags ^ flags) & SwinMouse_Capture) {
-        swinImplSetMouseCapture(swin, flags & SwinMouse_Capture);
-    }
-
-    // Locked
-    if (swin->mouseFlags ^ flags & SwinMouse_Locked) {
-        if (flags & SwinMouse_Locked) {
-            swin->lockedCursorPosition = swinGetMousePosition(swin);
-            swinSetMousePosition(swin, swin->lockedCursorPosition);
-        }
-    }
-
-    swin->mouseFlags = flags;
-}
 
 SwinInput swinInput(Swin swin) {
     return swin->input;

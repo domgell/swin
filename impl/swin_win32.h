@@ -1,70 +1,106 @@
-#pragma once
+#ifndef SWIN_WIN32_H
+#define SWIN_WIN32_H
 
-// TODO: allow override winproc
-// swinSetWin32Proc(Swin swin, SwinWin32Proc proc);
+#include "../swin.h"
+#include "swin_common.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-struct Swin_t {
-    // Win32
+struct SwinImpl_t {
     HINSTANCE instance;
     HWND wnd;
     HDC dc;
-    // Window
-    u32 width;
-    u32 height;
-    bool resized;
-    bool initialized;
-    bool quit;
-    SwinWindowFlagBits windowFlags;
-    // Input
-    SwinInput input;
-    SwinInput prevInput;
-    SwinMouseFlagBits mouseFlags;
-    SwinPoint lockedCursorPosition;
-    // Time
     LARGE_INTEGER timeStart;
-    LARGE_INTEGER timeCurrent;
     LARGE_INTEGER timeFrequency;
-    f32 deltaTime;
-    f32 totalTime;
+    bool initialized;
 };
 
-#ifndef SWIN_WIN32_PROC
-#define SWIN_WIN32_PROC(hwnd, msg, wparam, lparam) false
-#endif
+LRESULT CALLBACK swinImplWin32Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
-SwinPlatformState swinGetPlatformState(Swin swin) {
-    SwinPlatformState state = {};
-    state.platform = SwinPlatform_Win32;
-    state.win32.instance = swin->instance;
-    state.win32.wnd = swin->wnd;
-    return state;
+void swinImplInit(Swin swin, const char* title) {
+    SwinImpl impl = (SwinImpl)SWIN_MALLOC(sizeof(struct SwinImpl_t));
+    *impl = (struct SwinImpl_t){};
+    swin->impl = impl;
+
+    // Instance
+    swin->impl->instance = GetModuleHandle(NULL);
+
+    // Window class
+    WNDCLASSA wc = {};
+    wc.lpfnWndProc = swinImplWin32Proc;
+    wc.hInstance = swin->impl->instance;
+    wc.lpszClassName = title ? title : "Swin"; // Class name cannot be empty
+    RegisterClassA(&wc);
+
+    // Window size excluding top menu bar
+    RECT windowRect = {};
+    windowRect.right = swin->width;
+    windowRect.bottom = swin->height;
+    AdjustWindowRect(&windowRect, WS_OVERLAPPEDWINDOW, false);
+    u32 windowWidth = windowRect.right - windowRect.left;
+    u32 windowHeight = windowRect.bottom - windowRect.top;
+
+    // Window
+    swin->impl->wnd = CreateWindowA(
+        wc.lpszClassName, title, WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, windowWidth, windowHeight,
+        0, 0, swin->impl->instance, 0
+    );
+    SetWindowLongPtrA(swin->impl->wnd, GWLP_USERDATA, (LONG_PTR)swin);
+
+    // Raw mouse input
+    RAWINPUTDEVICE rid = {
+        .usUsagePage = 0x01, // Generic Desktop Controls
+        .usUsage = 0x02, // Mouse
+        .dwFlags = 0,
+        .hwndTarget = swin->impl->wnd
+    };
+    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+
+    // Launch window
+    // TODO: Don't ShowWindow until first call to swinPoll()?
+    ShowWindow(swin->impl->wnd, SW_SHOW);
+    swin->impl->initialized = true;
+
+    // Time
+    QueryPerformanceFrequency(&swin->impl->timeFrequency);
+    QueryPerformanceCounter(&swin->impl->timeStart);
 }
 
-// *DEPRECATED*
-SwinWin32State swinGetWin32State(Swin swin) {
-    SwinPlatformState state = swinGetPlatformState(swin);
-    return state.win32;
+void swinImplDestroy(Swin swin) {
+    if (swin->impl->dc) ReleaseDC(swin->impl->wnd, swin->impl->dc);
+
+    DestroyWindow(swin->impl->wnd);
+
+    SWIN_FREE(swin->impl);
 }
 
-LRESULT CALLBACK swinWin32Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    if (SWIN_WIN32_PROC(hwnd, msg, wparam, lparam)) return true;
+LRESULT CALLBACK swinImplWin32Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    // if (SWIN_WIN32_PROC(hwnd, msg, wparam, lparam)) return true;
 
     Swin swin = (Swin)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
 
     // Window closed
-    if (msg == WM_DESTROY) PostQuitMessage(0);
-        // Window resize
-    else if (msg == WM_SIZE) {
+    if (msg == WM_DESTROY) {
+        swin->quit = true;
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    // Window resize
+    if (msg == WM_SIZE) {
         u32 w = LOWORD(lparam);
         u32 h = HIWORD(lparam);
         if ((w > 0 && h > 0) && (w != swin->width || h != swin->height)) {
             swin->width = w;
             swin->height = h;
-            if (swin->initialized) swin->resized = true;
+            if (swin->impl->initialized) swin->resized = true;
         }
+    }
+    // Window lose focus
+    else if (msg == WM_KILLFOCUS) {
+        // ClipCursor(NULL);
     }
     // Input
     else if (msg == WM_KEYDOWN) swin->input.keys[wparam] = true;
@@ -93,11 +129,9 @@ LRESULT CALLBACK swinWin32Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
             sizeof(RAWINPUTHEADER)
         );
 
-        if (inputSize == size) {
-            if (raw.header.dwType == RIM_TYPEMOUSE) {
-                swin->input.mouseDeltaX += raw.data.mouse.lLastX;
-                swin->input.mouseDeltaY += raw.data.mouse.lLastY;
-            }
+        if (inputSize == size && raw.header.dwType == RIM_TYPEMOUSE) {
+            swin->input.mouseDeltaX += raw.data.mouse.lLastX;
+            swin->input.mouseDeltaY += raw.data.mouse.lLastY;
         }
     }
     // Unhandled
@@ -108,95 +142,14 @@ LRESULT CALLBACK swinWin32Proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
     return 0;
 }
 
-Swin swinInit(SwinInitInfo info) {
-    Swin swin = (Swin)SWIN_MALLOC(sizeof(struct Swin_t));
-    memset(swin, 0, sizeof(struct Swin_t));
-
-    if (info.width == 0) info.width = 400;
-    if (info.height == 0) info.height = 300;
-    swin->width = info.width;
-    swin->height = info.height;
-
-    if (!info.title) info.title = "swin";
-
-    swin->instance = GetModuleHandle(NULL);
-
-    // Window class
-    WNDCLASSA wc = {};
-    wc.lpfnWndProc = swinWin32Proc;
-    wc.hInstance = swin->instance;
-    wc.lpszClassName = info.title;
-    RegisterClassA(&wc);
-
-    // Calculate window size accounting for top menu bar
-    RECT window_rect = {};
-    window_rect.right = info.width;
-    window_rect.bottom = info.height;
-    AdjustWindowRect(&window_rect, WS_OVERLAPPEDWINDOW, false);
-    u32 window_width = window_rect.right - window_rect.left;
-    u32 window_height = window_rect.bottom - window_rect.top;
-
-    // Window
-    swin->wnd = CreateWindowA(
-        info.title, info.title,
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-        window_width, window_height, 0, 0,
-        swin->instance, 0
-    );
-
-    SetWindowLongPtrA(swin->wnd, GWLP_USERDATA, (LONG_PTR)swin);
-
-    // Raw mouse input
-    RAWINPUTDEVICE rid = {
-        .usUsagePage = 0x01, // Generic Desktop Controls
-        .usUsage = 0x02, // Mouse
-        .dwFlags = 0,
-        .hwndTarget = swin->wnd
-    };
-    RegisterRawInputDevices(&rid, 1, sizeof(rid));
-
-    // Launch window
-    ShowWindow(swin->wnd, SW_SHOW);
-    swin->initialized = true;
-
-    // Time
-    QueryPerformanceFrequency(&swin->timeFrequency);
-    QueryPerformanceCounter(&swin->timeStart);
-
-    // Set default flags
-    swinSetWindowFlags(swin, info.windowFlags);
-    swinSetMouseFlags(swin, info.mouseFlags);
-
-    return swin;
-}
-
-bool swinPoll(Swin swin) {
-    if (swin->quit) {
-        if (swin->dc) ReleaseDC(swin->wnd, swin->dc);
-        DestroyWindow(swin->wnd);
-        SWIN_FREE(swin);
-
-        return false;
-    }
-
-    // Update time
-    LARGE_INTEGER timeCurrent;
-    QueryPerformanceCounter(&timeCurrent);
-    swin->totalTime = (f32)(timeCurrent.QuadPart - swin->timeStart.QuadPart)
-        / (f32)swin->timeFrequency.QuadPart;
-    swin->deltaTime = (f32)(timeCurrent.QuadPart - swin->timeCurrent.QuadPart)
-        / (f32)swin->timeFrequency.QuadPart;
-    swin->timeCurrent = timeCurrent;
-
-    // Reset input deltas
-    swin->input.mouseDeltaX = 0;
-    swin->input.mouseDeltaY = 0;
-    swin->input.scrollDelta = 0;
-
+bool swinImplPoll(Swin swin) {
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_QUIT) return false;
-        // TODO: free?
+        if (msg.message == WM_QUIT) {
+            swin->quit = true;
+            return true; // Quit on next call to poll
+            // return false;
+        }
 
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
@@ -205,13 +158,14 @@ bool swinPoll(Swin swin) {
     return true;
 }
 
-typedef struct {
-    BITMAPINFOHEADER header;
-    DWORD masks[3];
-} SwinWin32BitMapInfo;
-
 void swinDraw(Swin swin, const u32* pixels) {
-    SwinWin32BitMapInfo bmi = {};
+    SWIN_ASSERT(pixels);
+
+    // Bitmap info
+    struct {
+        BITMAPINFOHEADER header;
+        DWORD masks[3];
+    } bmi = {};
     bmi.header.biSize = sizeof(BITMAPINFOHEADER);
     bmi.header.biWidth = (LONG)swin->width;
     bmi.header.biHeight = -(LONG)swin->height;
@@ -222,10 +176,11 @@ void swinDraw(Swin swin, const u32* pixels) {
     bmi.masks[1] = 0x0000FF00; // G
     bmi.masks[2] = 0x00FF0000; // B
 
-    if (!swin->dc) swin->dc = GetDC(swin->wnd);
+    // Initialize DC on first call
+    if (!swin->impl->dc) swin->impl->dc = GetDC(swin->impl->wnd);
 
     SetDIBitsToDevice(
-        swin->dc,
+        swin->impl->dc,
         0, 0,
         swin->width, swin->height,
         0, 0,
@@ -236,152 +191,110 @@ void swinDraw(Swin swin, const u32* pixels) {
     );
 }
 
-void swinQuit(Swin swin) {
-    if (!swin) return;
-    swin->quit = true;
-}
-
-/* ---------------------------- :Impl.Win32.Input --------------------------- */
-
-void swinWin32ClipCursor(Swin swin) {
-    RECT rect;
-    GetClientRect(swin->wnd, &rect);
-    MapWindowPoints(swin->wnd, NULL, (POINT*)&rect, 2);
-    ClipCursor(&rect);
-}
+// -------------------------------------- :Input ---------------------------------------
 
 void swinSetMouseFlags(Swin swin, SwinMouseFlagBits flags) {
+    SwinMouseFlagBits changed = swin->mouseFlags ^ flags;
+    if (!changed) return;
+
     // Hidden
-    bool wasHidden = (swin->mouseFlags & SwinMouse_Hidden) != 0;
-    bool isHidden = (flags & SwinMouse_Hidden) != 0;
-    if (wasHidden != isHidden) {
-        ShowCursor(!isHidden);
+    if (changed & SwinMouse_Hidden) {
+        bool show = !(flags & SwinMouse_Hidden);
+        int count;
+        do {
+            count = ShowCursor(show);
+        } while ((show && count < 0) || (!show && count >= 0));
     }
 
     // Capture
-    bool wasCaptured = (swin->mouseFlags & SwinMouse_Capture) != 0;
-    bool isCaptured = (flags & SwinMouse_Capture) != 0;
-    if (wasCaptured != isCaptured) {
-        if (isCaptured) swinWin32ClipCursor(swin);
-        else ClipCursor(NULL);
+    if (changed & SwinMouse_Capture) {
+        if (flags & SwinMouse_Capture) {
+            RECT rect;
+            GetClientRect(swin->impl->wnd, &rect);
+            MapWindowPoints(swin->impl->wnd, NULL, (POINT*)&rect, 2);
+            ClipCursor(&rect);
+        }
+        else {
+            ClipCursor(NULL);
+        }
     }
 
     // Locked
-    if (flags & SwinMouse_Locked) {
-        swinSetMousePosition(swin, swin->lockedCursorPosition);
-    }
-    else {
-        swin->lockedCursorPosition = swinGetMousePosition(swin);
+    if (changed & SwinMouse_Locked) {
+        if (flags & SwinMouse_Locked) {
+            swin->lockedCursorPosition = swinGetMousePosition(swin);
+            swinSetMousePosition(swin, swin->lockedCursorPosition);
+        }
     }
 
     swin->mouseFlags = flags;
 }
 
-// TODO: sometimes not synced with input.mouseX, input.mouseY
 void swinSetMousePosition(Swin swin, SwinPoint position) {
     POINT p = {position.x, position.y};
-    ClientToScreen(swin->wnd, &p);
+    ClientToScreen(swin->impl->wnd, &p);
     SetCursorPos(p.x, p.y);
 }
 
-/* --------------------------- :Impl.Win32.Window --------------------------- */
-
-SwinSize swinGetWindowSize(Swin swin) {
-    return (SwinSize)
-    {
-        swin->width, swin->height
-    };
-}
+// -------------------------------------- :Window --------------------------------------
 
 void swinSetWindowSize(Swin swin, SwinSize size) {
-    RECT rect = {.right = (LONG)size.x, .bottom = (LONG)size.y,};
+    RECT rect = {};
+    rect.right = size.x;
+    rect.bottom = size.y;
 
     // Resize
-    DWORD style = (DWORD)GetWindowLongA(swin->wnd, GWL_STYLE);
+    DWORD style = (DWORD)GetWindowLongA(swin->impl->wnd, GWL_STYLE);
     AdjustWindowRect(&rect, style, false);
 
     // Adjust position
     int cx = rect.right - rect.left;
     int cy = rect.bottom - rect.top;
-    SetWindowPos(swin->wnd, NULL,
-        0, 0, cx, cy,
-        SWP_NOMOVE | SWP_NOZORDER);
+    SetWindowPos(swin->impl->wnd, NULL, 0, 0, cx, cy, SWP_NOMOVE | SWP_NOZORDER);
 }
 
-bool swinIsWindowResized(Swin swin) {
-    if (!swin->resized) return false;
-
-    swin->resized = false;
-    return true;
-}
-
-void swinSetWindowTitle(Swin swin, const char* title) {
-    SetWindowTextA(swin->wnd, title);
-}
-
-SwinPoint swinWindowToScreen(Swin swin, SwinPoint point) {
-    POINT p = {point.x, point.y};
-    ClientToScreen(swin->wnd, &p);
-    return (SwinPoint)
-    {
-        p.x, p.y
-    };
-}
-
-SwinPoint swinScreenToWindow(Swin swin, SwinPoint point) {
-    POINT p = {point.x, point.y};
-    ScreenToClient(swin->wnd, &p);
-    return (SwinPoint)
-    {
-        p.x, p.y
-    };
+void swinSetWindowPosition(Swin swin, SwinPoint position) {
+    SetWindowPos(swin->impl->wnd, NULL, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 }
 
 SwinPoint swinGetWindowPosition(Swin swin) {
     RECT rect;
-    GetWindowRect(swin->wnd, &rect);
-    return (SwinPoint)
-    {
-        rect.left, rect.top
-    };
+    GetWindowRect(swin->impl->wnd, &rect);
+
+    SwinPoint point = {};
+    point.x = rect.left;
+    point.y = rect.top;
+    return point;
 }
 
-void swinSetWindowPosition(Swin swin, SwinPoint position) {
-    SetWindowPos(swin->wnd, NULL,
-        position.x, position.y, 0, 0,
-        SWP_NOSIZE | SWP_NOZORDER);
+void swinSetWindowTitle(Swin swin, const char* title) {
+    SetWindowTextA(swin->impl->wnd, title);
 }
 
 void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
-    bool fullscreen = flags & SwinWindow_Fullscreen;
-    bool resizable = flags & SwinWindow_Resizable;
-    bool topmost = flags & SwinWindow_Topmost;
+    SwinWindowFlagBits changed = swin->windowFlags ^ flags;
+    if (!changed) return;
 
+    // Fullscreen/Resizable
     DWORD style = WS_OVERLAPPEDWINDOW;
+    if ((changed & SwinWindow_Fullscreen) || (changed & SwinWindow_Resizable)) {
+        if (!(flags & SwinWindow_Resizable)) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+        if (flags & SwinWindow_Fullscreen) style = WS_POPUP;
+        SetWindowLongPtrA(swin->impl->wnd, GWL_STYLE, style);
+    }
 
-    if (!resizable)
-        style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    HWND topmost = flags & SwinWindow_Topmost ? HWND_TOPMOST : HWND_NOTOPMOST;
 
-    if (fullscreen)
-        style = WS_POPUP;
+    // Fullscreen/Topmost
+    if (flags & SwinWindow_Fullscreen) {
+        HMONITOR monitor = MonitorFromWindow(swin->impl->wnd, MONITOR_DEFAULTTONEAREST);
 
-    SetWindowLongA(swin->wnd, GWL_STYLE, style);
-
-    if (fullscreen) {
-        HMONITOR monitor = MonitorFromWindow(
-            swin->wnd,
-            MONITOR_DEFAULTTONEAREST
-        );
-
-        MONITORINFO info = {
-            .cbSize = sizeof(info)
-        };
-
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
         GetMonitorInfoA(monitor, &info);
 
         SetWindowPos(
-            swin->wnd,
-            topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+            swin->impl->wnd, topmost,
             info.rcMonitor.left,
             info.rcMonitor.top,
             info.rcMonitor.right - info.rcMonitor.left,
@@ -390,30 +303,63 @@ void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags) {
         );
     }
     else {
-        RECT rect = {
-            0, 0,
-            (LONG)swin->width,
-            (LONG)swin->height
-        };
-
-        AdjustWindowRect(
-            &rect,
-            style,
-            FALSE
-        );
+        RECT rect = {};
+        rect.right = swin->width;
+        rect.bottom = swin->height;
+        AdjustWindowRect(&rect, style, false);
 
         SetWindowPos(
-            swin->wnd,
-            topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+            swin->impl->wnd, topmost,
             0, 0,
             rect.right - rect.left,
             rect.bottom - rect.top,
-            SWP_FRAMECHANGED |
-            SWP_NOMOVE |
-            SWP_SHOWWINDOW
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_SHOWWINDOW
         );
     }
 
     swin->windowFlags = flags;
-    swin->initialized = true;
 }
+
+// SwinPoint swinWindowToScreen(Swin swin, SwinPoint window_point) {
+//     POINT p = {window_point.x, window_point.y};
+//     ClientToScreen(swin->impl->wnd, &p);
+//
+//     SwinPoint screen_point = {};
+//     screen_point.x = p.x;
+//     screen_point.y = p.y;
+//     return screen_point;
+// }
+//
+// SwinPoint swinScreenToWindow(Swin swin, SwinPoint screen_point) {
+//     POINT p = {screen_point.x, screen_point.y};
+//     ScreenToClient(swin->impl->wnd, &p);
+//
+//     SwinPoint window_point = {};
+//     window_point.x = p.x;
+//     window_point.y = p.y;
+//     return window_point;
+// }
+
+// --------------------------------------- :Time ---------------------------------------
+
+u64 swinTimeNano(Swin swin) {
+    LARGE_INTEGER currentTime;
+    QueryPerformanceCounter(&currentTime);
+
+    u64 elapsedTicks = currentTime.QuadPart - swin->impl->timeStart.QuadPart;
+    u64 elapsedNano = (elapsedTicks * 1000000000) / swin->impl->timeFrequency.QuadPart;
+
+    return elapsedNano;
+}
+
+// ------------------------------------- :Platform -------------------------------------
+
+SwinPlatformState swinGetPlatformState(Swin swin) {
+    SwinPlatformState state = {};
+    state.platform = SwinPlatform_Win32;
+    state.win32.instance = swin->impl->instance;
+    state.win32.wnd = swin->impl->wnd;
+    return state;
+}
+
+#endif // SWIN_WIN32_H

@@ -68,14 +68,9 @@ typedef struct {
     u32 width;
     // Window height, defaults to 300 if not provided
     u32 height;
-    // Window title, defaults to "swin" if not provided
+    // Window title, can be NULL/empty
     const char* title;
-    // Window flags applied at startup
-    SwinWindowFlagBits windowFlags;
-    // Mouse flags applied at startup
-    SwinMouseFlagBits mouseFlags;
-    // TODO: initial window position
-    // SwinPoint position;
+    // TODO: initial window flags, window position that apply before showing window
 } SwinInitInfo;
 
 SWIN_FN Swin swinInit(SwinInitInfo info);
@@ -191,8 +186,9 @@ typedef enum {
     SwinWindow_Resizable = 1 << 1,
     // Window is always on top of other windows.
     SwinWindow_Topmost = 1 << 2,
+    // TODO: not implemented
     // Window has no top menu bar.
-    SwinWindow_NoTopbar = 1 << 5,
+    // SwinWindow_NoTopbar = 1 << 5,
     // TODO: not implemented
     // SwinWindow_Transparent = 1 << 6
 } SwinWindowFlag;
@@ -225,10 +221,8 @@ SWIN_FN void swinSetWindowTitle(Swin swin, const char* title);
 SWIN_FN f32 swinTime(Swin swin);
 // Time since last call to `swinPoll()` in seconds
 SWIN_FN f32 swinDeltaTime(Swin swin);
-
-// TODO: not implemented
 // Returns the time since the window was created in nanoseconds
-// SWIN_FN u64 swinTimeNano(Swin swin);
+SWIN_FN u64 swinTimeNano(Swin swin);
 
 // -------------------------------------- :Screen --------------------------------------
 
@@ -298,17 +292,6 @@ SWIN_FN SwinX11State swinGetX11State(Swin swin);
 // --------------------------------------- :Impl ---------------------------------------
 
 #ifdef SWIN_IMPL
-
-#if !defined(SWIN_MALLOC) || !defined(SWIN_FREE)
-#include <stdlib.h>
-#define SWIN_MALLOC malloc
-#define SWIN_FREE free
-#endif
-
-#ifndef SWIN_ASSERT
-#include <assert.h>
-#define SWIN_ASSERT assert
-#endif
 
 #include "impl/swin_common.h"
 
