@@ -4,7 +4,8 @@
 // Windows:
 // clang drawing.c -luser32 -lgdi32
 
-// MacOS: TODO
+// MacOS:
+// clang drawing.c -framework Cocoa -lobjc
 
 #define SWIN_IMPL
 #include "../swin.h"
@@ -34,6 +35,8 @@ int main() {
             pixels = (u32*)malloc(width * height * sizeof(u32));
         }
 
+        f32 t = swinTime(swin);
+
         // Draw to pixels array
         for (u32 y = 0; y < height; y++) {
             for (u32 x = 0; x < width; x++) {
@@ -46,7 +49,12 @@ int main() {
                 pixels[y * width + x] = (a << 24) | (b << 16) | (g << 8) | r;
             }
         }
+
         // Draw pixels array to screen
         swinDraw(swin, pixels);
+
+        char title[128];
+        sprintf(title, "%dx%d", width, height);
+        swinSetWindowTitle(swin, title);
     }
 }

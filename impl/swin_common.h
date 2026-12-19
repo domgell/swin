@@ -108,7 +108,9 @@ bool swinPoll(Swin swin) {
     bool poll = swinImplPoll(swin);
 
     // Only update cursor lock when mouse moved to avoid infinite move events
-    if (swin->mouseFlags & SwinMouse_Locked && (swin->input.mouseDeltaX != 0 || swin->input.mouseDeltaY != 0)) {
+    if (swin->mouseFlags & SwinMouse_Locked
+        && (swin->input.mouseDeltaX != 0 || swin->input.mouseDeltaY != 0)
+    ) {
         swinSetMousePosition(swin, swin->lockedCursorPosition);
     }
 

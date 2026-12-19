@@ -28,6 +28,7 @@
 #include <stddef.h>
 typedef uint64_t u64;
 typedef uint32_t u32;
+typedef uint16_t u16;
 typedef uint8_t u8;
 typedef int64_t i64;
 typedef int32_t i32;
@@ -59,9 +60,6 @@ typedef double f64;
 // TODO: allow disabling swinDraw to avoid linking with gdi32 on win32
 
 typedef struct Swin_t* Swin;
-
-typedef u32 SwinWindowFlagBits;
-typedef u32 SwinMouseFlagBits;
 
 typedef struct {
     // Window width, defaults to 400 if not provided
@@ -166,6 +164,8 @@ typedef enum {
     SwinMouse_Locked = 1 << 3,
 } SwinMouseFlag;
 
+typedef u32 SwinMouseFlagBits;
+
 SWIN_FN void swinSetMouseFlags(Swin swin, SwinMouseFlagBits flags);
 SWIN_FN SwinMouseFlagBits swinGetMouseFlags(Swin swin);
 
@@ -191,7 +191,12 @@ typedef enum {
     // SwinWindow_NoTopbar = 1 << 5,
     // TODO: not implemented
     // SwinWindow_Transparent = 1 << 6
+    // TODO: not implemented
+    // Use native monitor resolution
+    // SwinWindow_DisableHighDPIScaling = 1 << 7,
 } SwinWindowFlag;
+
+typedef u32 SwinWindowFlagBits;
 
 SWIN_FN void swinSetWindowFlags(Swin swin, SwinWindowFlagBits flags);
 SWIN_FN SwinWindowFlagBits swinGetWindowFlags(Swin swin);
@@ -206,6 +211,9 @@ SWIN_FN void swinSetWindowTitle(Swin swin, const char* title);
 // TODO: not implemented
 // SWIN_FN SwinPoint swinWindowToScreen(Swin swin, SwinPoint point);
 // SWIN_FN SwinPoint swinScreenToWindow(Swin swin, SwinPoint point);
+
+// TODO: not implemented
+// SWIN_FN f32 swinGetHighDPIScaling(Swin swin);
 
 // TODO: not implemented
 // typedef enum {
@@ -301,7 +309,7 @@ SWIN_FN SwinX11State swinGetX11State(Swin swin);
 #elif defined(SWIN_PLATFORM_X11)
 #include "impl/swin_x11.h"
 #elif defined(SWIN_PLATFORM_MACOS)
-// TODO: macOS not implemented
+#include "impl/swin_macos.h"
 #endif
 
 #endif // SWIN_IMPL

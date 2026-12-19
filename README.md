@@ -21,9 +21,7 @@ int main() {
 }
 ```
 
-Currently supports Windows and Linux (X11)
-
-Support for Wayland and MacOS is WIP
+Supports Windows, Linux (X11) and MacOS
 
 ## building
 Swin is a header only library. To use it just include the `swin.h` header and use `#define SWIN_IMPL` *once* to generate the function implementations.
@@ -37,4 +35,8 @@ cl main.c user32.lib gdi32.lib
 ### Linux (X11)
 ```
 cc main.c -lX11 -lXi
+```
+### MacOS
+```
+cc main.c -framework Cocoa -lobjc
 ```

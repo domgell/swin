@@ -4,7 +4,8 @@
 // Windows:
 // clang input.c -luser32 -lgdi32
 
-// MacOS: TODO
+// MacOS:
+// clang input.c -framework Cocoa -lobjc
 
 #define SWIN_IMPL
 #include "../swin.h"
