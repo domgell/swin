@@ -6,9 +6,6 @@
 # Vulkan includes
 examples/vulkan/
 
-# Work in progress
-impl/swin_macos.*
-
 # Examples executables
 examples/main
 
@@ -19,3 +16,4 @@ build/
 *.lib
 *.so
 *.dll
+*.dylib
